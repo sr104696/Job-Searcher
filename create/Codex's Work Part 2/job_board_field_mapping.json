@@ -1,0 +1,27 @@
+{
+  "source_name": "AI Startup Jobs",
+  "extraction_method": "css-selectors",
+  "field_map": {
+    "record_scope": "div[role='row'][data-testid^='job-row-']",
+    "title": ":scope a[data-testid^='job-title-']::attr(title) || :scope a[data-testid^='job-title-']::text",
+    "company_name": ":scope [data-testid^='job-company-'] a[aria-label^='Visit '] span::text (join nested spans/div text when company wraps across lines; alternatively parse from aria-label /^Visit (.*?) website/)",
+    "company_url": ":scope [data-testid^='job-company-'] > a::attr(href)",
+    "original_post_url": ":scope a[data-testid^='job-title-']::attr(href)",
+    "location_raw": ":scope div[role='cell']:has(svg.lucide-map-pin) span[title]::attr(title) || :scope div[role='cell']:has(svg.lucide-map-pin) span::text",
+    "remote_status": ":scope [data-testid^='cell-remote-'] span::text; map '—' to unknown/not specified, otherwise preserve displayed value",
+    "employment_type": "not present in listing-index HTML; requires opening original_post_url or a backing API payload if available",
+    "listing_posted_at": ":scope [data-testid^='cell-first-seen-'] span::text (raw first-seen age); [data-testid^='cell-last-checked-'] span::text is last-checked age, not original posted date",
+    "salary_text_raw": "not present in listing-index HTML; requires opening original_post_url or a backing API payload if available",
+    "description_snippet": "not present in listing-index HTML; requires opening original_post_url or a backing API payload if available",
+    "tags": ":scope div[role='cell'] > div[data-state='closed']::text, plus row attributes @data-final-department, @data-role-families, and @data-location-facets when populated"
+  },
+  "notes_on_pagination_or_listing_index": "The usable job data is rendered as an ARIA grid/listing index. Each row has data-testid='job-row-{id}' and data-job-id, while pagination is controlled by buttons with data-testid='button-prev-page' and data-testid='button-next-page'. The page indicator appears at [data-testid='text-page-info'] (example: 'Page 1 of 75'). Rows appear virtualized/positioned with inline translateY styles, so a crawler may need browser rendering and pagination clicks or the underlying network API to collect all pages. The file also contains a LinkedIn-rendered page segment with heavily obfuscated classes and no stable job-field selectors, so this mapping targets the stable AI Startup Jobs listing-index segment.",
+  "confidence": "medium",
+  "risks": [
+    "Requires JavaScript/browser rendering or access to the underlying API because the supplied HTML is rendered application output, not simple static server HTML.",
+    "Virtualized rows may mean only currently loaded rows are present in the DOM at once; scroll and pagination handling may be required.",
+    "Several requested fields are not present in the listing index and require detail-page extraction from original_post_url.",
+    "Tailwind/utility classes are not stable selectors; prefer role, data-testid, data-job-id, href, title, and aria-label attributes.",
+    "Relative time strings such as 'about 8 hours ago' need capture-time context to normalize to absolute timestamps."
+  ]
+}
