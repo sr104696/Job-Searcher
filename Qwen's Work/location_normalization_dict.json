@@ -1,0 +1,72 @@
+{
+  "remote_status_map": {
+    "remote": [
+      "remote",
+      "work from home",
+      "fully distributed",
+      "100% remote",
+      "fully remote",
+      "remote-only",
+      "telecommute",
+      "telecommuting",
+      "wfh",
+      "virtual",
+      "home-based",
+      "distributed team",
+      "no office required"
+    ],
+    "hybrid": [
+      "hybrid",
+      "2 days in office",
+      "3 days in office",
+      "partially remote",
+      "flexible hybrid",
+      "mix of remote and onsite",
+      "some remote work",
+      "occasional office",
+      "office 2-3 days",
+      "split schedule",
+      "hybrid remote",
+      "partial remote"
+    ],
+    "onsite": [
+      "on-site",
+      "in-office",
+      "onsite",
+      "office-based",
+      "full-time onsite",
+      "5 days in office",
+      "must be in office",
+      "on location",
+      "at our offices",
+      "in-person",
+      "office only",
+      "not remote",
+      "no remote work"
+    ]
+  },
+  "location_normalization_examples": {
+    "New York, NY": "New York, NY, USA",
+    "NYC": "New York, NY, USA",
+    "New York City": "New York, NY, USA",
+    "Manhattan": "New York, NY, USA",
+    "SF": "San Francisco, CA, USA",
+    "San Fran": "San Francisco, CA, USA",
+    "Bay Area": "San Francisco Bay Area, CA, USA",
+    "LA": "Los Angeles, CA, USA",
+    "London, UK": "London, England, United Kingdom",
+    "London (UK)": "London, England, United Kingdom",
+    "Greater London": "London, England, United Kingdom",
+    "Berlin, DE": "Berlin, Germany",
+    "Berlin (Germany)": "Berlin, Germany",
+    "Remote - US": "United States (Remote)",
+    "US Remote": "United States (Remote)",
+    "USA (Remote)": "United States (Remote)",
+    "Remote - Europe": "Europe (Remote)",
+    "EMEA Remote": "Europe, Middle East, Africa (Remote)",
+    "APAC Remote": "Asia Pacific (Remote)",
+    "Worldwide": "Global/Worldwide",
+    "Anywhere": "Global/Worldwide",
+    "Global": "Global/Worldwide"
+  }
+}
