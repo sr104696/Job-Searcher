@@ -1,0 +1,1041 @@
+{
+  "parser_notes": {
+    "approach": "Regex-first deterministic parser. Normalize currency symbols/codes, lowercase matching text, remove thousands separators inside numbers, expand k/m suffixes, classify interval from explicit tokens, then apply ordered compensation-type rules (OTE/total comp before base, bonus, commission).",
+    "normalization_rules": [
+      "Map currency symbols and common codes before extracting numbers: $/USD/US$ -> USD, £/GBP -> GBP, €/EUR -> EUR, C$/CAD -> CAD, A$/AUD -> AUD, S$/SGD -> SGD, ₹/INR -> INR, ¥/JPY/CNY based on code/context when present.",
+      "Convert numeric shorthand: 90k -> 90000, 1.2m -> 1200000, 15% remains percentage and is not converted to currency unless paired with an anchor salary outside these expected outputs.",
+      "Treat ranges joined by '-', '–', '—', 'to', 'and', or '/' as min/max when both sides are compensation amounts. A single amount produces min=max unless phrasing such as 'up to' makes min unknown/null.",
+      "Infer interval as hourly when '/hr', 'per hour', 'hourly', or 'p/h' appears; monthly when '/mo', 'per month', 'monthly', or 'pcm' appears; annual when 'salary', 'annual', 'annually', 'per year', 'pa', 'p.a.', 'base', 'OTE', or k-ranges without hourly/monthly markers appear; otherwise unknown.",
+      "When wording says 'including bonus', 'incl. bonus', 'total comp', or 'all-in', populate total_comp_min/max and leave base/bonus null unless a separate base or bonus amount is explicit.",
+      "Capture equity grants, options, RSUs, stock, shares, profit interest, or phrases like 'plus equity' as equity_text verbatim when no deterministic monetary value is present."
+    ],
+    "field_defaults": "Unset numeric fields are null. equity_text is null unless equity/options/RSUs/stock text is present. compensation_interval is one of hourly, monthly, annual, unknown."
+  },
+  "test_cases": [
+    {
+      "raw_text": "$120,000 - $150,000 base salary",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "annual",
+        "base_salary_min": 120000,
+        "base_salary_max": 150000,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "base_salary_pattern + currency_amount_range",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    },
+    {
+      "raw_text": "Salary: 90k-110k DOE",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "annual",
+        "base_salary_min": 90000,
+        "base_salary_max": 110000,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "k_shorthand_range; default_currency_us_if_no_symbol",
+      "ambiguous": true,
+      "ambiguity_reason": "Currency is not explicitly stated; USD is a US-market default assumption."
+    },
+    {
+      "raw_text": "Base pay $80k plus 10% annual bonus",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "annual",
+        "base_salary_min": 80000,
+        "base_salary_max": 80000,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "base_amount_pattern; percentage_bonus_pattern stores percent separately if schema supports it",
+      "ambiguous": true,
+      "ambiguity_reason": "Bonus is expressed as a percentage, but the target schema only has currency min/max fields."
+    },
+    {
+      "raw_text": "$100,000 base + $20,000 bonus target",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "annual",
+        "base_salary_min": 100000,
+        "base_salary_max": 100000,
+        "bonus_min": 20000,
+        "bonus_max": 20000,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "base_amount_pattern then bonus_amount_pattern",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    },
+    {
+      "raw_text": "$95k-$115k base, bonus $8k-$12k",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "annual",
+        "base_salary_min": 95000,
+        "base_salary_max": 115000,
+        "bonus_min": 8000,
+        "bonus_max": 12000,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "base_salary_pattern + bonus_amount_range",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    },
+    {
+      "raw_text": "Total compensation $180k-$220k including bonus and equity",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "annual",
+        "base_salary_min": null,
+        "base_salary_max": null,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": "including bonus and equity",
+        "total_comp_min": 180000,
+        "total_comp_max": 220000
+      },
+      "suggested_regex_or_rule": "total_comp_pattern before base/bonus patterns; equity_text_pattern",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    },
+    {
+      "raw_text": "Up to $140k incl. bonus",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "annual",
+        "base_salary_min": null,
+        "base_salary_max": null,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": 140000
+      },
+      "suggested_regex_or_rule": "up_to_total_comp_including_bonus_pattern",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    },
+    {
+      "raw_text": "OTE $250k (50/50 split)",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "annual",
+        "base_salary_min": 125000,
+        "base_salary_max": 125000,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": 250000,
+        "ote_max": 250000,
+        "commission_min": 125000,
+        "commission_max": 125000,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "ote_pattern + ote_split_pattern",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    },
+    {
+      "raw_text": "$120k base / $240k OTE",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "annual",
+        "base_salary_min": 120000,
+        "base_salary_max": 120000,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": 240000,
+        "ote_max": 240000,
+        "commission_min": 120000,
+        "commission_max": 120000,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "base_then_ote_pattern; derive commission=OTE-base",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    },
+    {
+      "raw_text": "On-target earnings: $180,000-$210,000",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "annual",
+        "base_salary_min": null,
+        "base_salary_max": null,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": 180000,
+        "ote_max": 210000,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "ote_pattern + currency_amount_range",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    },
+    {
+      "raw_text": "Commission only, expected earnings $75k-$130k",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "annual",
+        "base_salary_min": 0,
+        "base_salary_max": 0,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": 75000,
+        "ote_max": 130000,
+        "commission_min": 75000,
+        "commission_max": 130000,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "commission_only_pattern + expected_earnings_range",
+      "ambiguous": true,
+      "ambiguity_reason": "Expected earnings are not guaranteed and may be better represented as OTE than fixed commission."
+    },
+    {
+      "raw_text": "100% commission; top reps earn $200k+",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "annual",
+        "base_salary_min": 0,
+        "base_salary_max": 0,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": 200000,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "commission_only_pattern + plus_amount_pattern",
+      "ambiguous": true,
+      "ambiguity_reason": "Top-rep earnings are promotional rather than a guaranteed range."
+    },
+    {
+      "raw_text": "$35-$45/hr depending on experience",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "hourly",
+        "base_salary_min": 35,
+        "base_salary_max": 45,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "hourly_rate_pattern + currency_amount_range",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    },
+    {
+      "raw_text": "Pay: $22.50 per hour + tips",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "hourly",
+        "base_salary_min": 22.5,
+        "base_salary_max": 22.5,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "hourly_rate_pattern; ignore non-deterministic tips",
+      "ambiguous": true,
+      "ambiguity_reason": "Tips may be material compensation but no deterministic amount is provided."
+    },
+    {
+      "raw_text": "£55,000 - £65,000 + discretionary bonus",
+      "expected_output": {
+        "compensation_currency": "GBP",
+        "compensation_interval": "annual",
+        "base_salary_min": 55000,
+        "base_salary_max": 65000,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "currency_symbol_map + base_range_pattern + discretionary_bonus_text",
+      "ambiguous": true,
+      "ambiguity_reason": "Bonus exists but is discretionary and not quantified."
+    },
+    {
+      "raw_text": "€70k-€85k gross per year",
+      "expected_output": {
+        "compensation_currency": "EUR",
+        "compensation_interval": "annual",
+        "base_salary_min": 70000,
+        "base_salary_max": 85000,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "currency_amount_range + annual_interval_pattern",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    },
+    {
+      "raw_text": "CAD 100,000 to 130,000 base + RSUs",
+      "expected_output": {
+        "compensation_currency": "CAD",
+        "compensation_interval": "annual",
+        "base_salary_min": 100000,
+        "base_salary_max": 130000,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": "RSUs",
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "currency_code_amount_range + equity_text_pattern",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    },
+    {
+      "raw_text": "A$140k package incl super",
+      "expected_output": {
+        "compensation_currency": "AUD",
+        "compensation_interval": "annual",
+        "base_salary_min": null,
+        "base_salary_max": null,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": 140000,
+        "total_comp_max": 140000
+      },
+      "suggested_regex_or_rule": "package_total_comp_pattern; aud_symbol_pattern",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    },
+    {
+      "raw_text": "₹18 LPA - ₹24 LPA fixed",
+      "expected_output": {
+        "compensation_currency": "INR",
+        "compensation_interval": "annual",
+        "base_salary_min": 1800000,
+        "base_salary_max": 2400000,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "india_lpa_pattern; fixed_base_keyword",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    },
+    {
+      "raw_text": "¥8M-¥10M annual salary",
+      "expected_output": {
+        "compensation_currency": "JPY",
+        "compensation_interval": "annual",
+        "base_salary_min": 8000000,
+        "base_salary_max": 10000000,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "yen_amount_range; infer JPY from Japan locale if available",
+      "ambiguous": true,
+      "ambiguity_reason": "The yen symbol can denote JPY or CNY without locale/context."
+    },
+    {
+      "raw_text": "SGD 9,000/month",
+      "expected_output": {
+        "compensation_currency": "SGD",
+        "compensation_interval": "monthly",
+        "base_salary_min": 9000,
+        "base_salary_max": 9000,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "monthly_rate_pattern + currency_code_amount",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    },
+    {
+      "raw_text": "€4,500 - €5,500 gross monthly",
+      "expected_output": {
+        "compensation_currency": "EUR",
+        "compensation_interval": "monthly",
+        "base_salary_min": 4500,
+        "base_salary_max": 5500,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "monthly_rate_pattern + currency_amount_range",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    },
+    {
+      "raw_text": "Competitive salary plus stock options",
+      "expected_output": {
+        "compensation_currency": "unknown",
+        "compensation_interval": "unknown",
+        "base_salary_min": null,
+        "base_salary_max": null,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": "stock options",
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "equity_text_pattern; competitive_salary_no_amount_rule",
+      "ambiguous": true,
+      "ambiguity_reason": "No numeric compensation amount or currency is provided."
+    },
+    {
+      "raw_text": "$75,000 salary plus uncapped commission",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "annual",
+        "base_salary_min": 75000,
+        "base_salary_max": 75000,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "base_salary_pattern; uncapped_commission_text_rule",
+      "ambiguous": true,
+      "ambiguity_reason": "Commission is present but unbounded and unquantified."
+    },
+    {
+      "raw_text": "$60k base + commission $40k-$80k",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "annual",
+        "base_salary_min": 60000,
+        "base_salary_max": 60000,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": 40000,
+        "commission_max": 80000,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "base_amount_pattern + commission_amount_range",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    },
+    {
+      "raw_text": "OTE £90k with £45k base",
+      "expected_output": {
+        "compensation_currency": "GBP",
+        "compensation_interval": "annual",
+        "base_salary_min": 45000,
+        "base_salary_max": 45000,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": 90000,
+        "ote_max": 90000,
+        "commission_min": 45000,
+        "commission_max": 45000,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "ote_pattern + base_amount_pattern; derive commission=OTE-base",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    },
+    {
+      "raw_text": "Base salary range: $130000 - 160000; bonus range: 15,000-25,000",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "annual",
+        "base_salary_min": 130000,
+        "base_salary_max": 160000,
+        "bonus_min": 15000,
+        "bonus_max": 25000,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "base_salary_pattern and inherit_currency_for_nearby_bonus_rule",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    },
+    {
+      "raw_text": "The role pays between $25 and $30 an hour",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "hourly",
+        "base_salary_min": 25,
+        "base_salary_max": 30,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "between_amounts_pattern + hourly_interval_pattern",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    },
+    {
+      "raw_text": "£500-£650/day contract",
+      "expected_output": {
+        "compensation_currency": "GBP",
+        "compensation_interval": "unknown",
+        "base_salary_min": 500,
+        "base_salary_max": 650,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "unsupported_day_rate_pattern; preserve amount but interval unknown because allowed enum lacks daily",
+      "ambiguous": true,
+      "ambiguity_reason": "The source is a day rate, but the requested interval enum does not include daily."
+    },
+    {
+      "raw_text": "Base: $110k; sign-on bonus: $10k; annual bonus: $15k",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "annual",
+        "base_salary_min": 110000,
+        "base_salary_max": 110000,
+        "bonus_min": 25000,
+        "bonus_max": 25000,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "base_amount_pattern + multiple_bonus_amounts_sum_rule",
+      "ambiguous": true,
+      "ambiguity_reason": "Some systems may keep sign-on bonus separate from recurring annual bonus."
+    },
+    {
+      "raw_text": "$100k + equity (0.05%-0.10%)",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "annual",
+        "base_salary_min": 100000,
+        "base_salary_max": 100000,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": "equity (0.05%-0.10%)",
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "base_amount_pattern + equity_text_pattern",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    },
+    {
+      "raw_text": "No salary disclosed",
+      "expected_output": {
+        "compensation_currency": "unknown",
+        "compensation_interval": "unknown",
+        "base_salary_min": null,
+        "base_salary_max": null,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "no_compensation_amount_rule",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    },
+    {
+      "raw_text": "From $85,000 annually",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "annual",
+        "base_salary_min": 85000,
+        "base_salary_max": null,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "from_amount_pattern + annual_interval_pattern",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    },
+    {
+      "raw_text": "Up to $70,000 base",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "annual",
+        "base_salary_min": null,
+        "base_salary_max": 70000,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "up_to_base_amount_pattern",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    },
+    {
+      "raw_text": "Base $80k or $100k for senior candidates",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "annual",
+        "base_salary_min": 80000,
+        "base_salary_max": 100000,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "or_amounts_same_comp_type_pattern",
+      "ambiguous": true,
+      "ambiguity_reason": "The two amounts may map to different levels rather than a continuous range."
+    },
+    {
+      "raw_text": "€60.000 - €75.000 p.a. + 13th month",
+      "expected_output": {
+        "compensation_currency": "EUR",
+        "compensation_interval": "annual",
+        "base_salary_min": 60000,
+        "base_salary_max": 75000,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "european_thousands_separator_rule + annual_interval_pattern; ignore unquantified 13th month unless schema supports multiplier",
+      "ambiguous": true,
+      "ambiguity_reason": "13th-month pay may be included in the annual figure or additional compensation depending on locale."
+    },
+    {
+      "raw_text": "Base pay starts at $18/hr, shift differential $2/hr",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "hourly",
+        "base_salary_min": 18,
+        "base_salary_max": null,
+        "bonus_min": 2,
+        "bonus_max": 2,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "hourly_from_amount_pattern + hourly_differential_as_bonus_rule",
+      "ambiguous": true,
+      "ambiguity_reason": "Shift differential could be modeled as bonus, allowance, or separate premium pay."
+    },
+    {
+      "raw_text": "Annual compensation target: $150k base + $50k variable",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "annual",
+        "base_salary_min": 150000,
+        "base_salary_max": 150000,
+        "bonus_min": 50000,
+        "bonus_max": 50000,
+        "ote_min": 200000,
+        "ote_max": 200000,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "base_amount_pattern + variable_comp_pattern; derive OTE=base+variable when target wording present",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    },
+    {
+      "raw_text": "OTE range €100k to €130k, base around €65k",
+      "expected_output": {
+        "compensation_currency": "EUR",
+        "compensation_interval": "annual",
+        "base_salary_min": 65000,
+        "base_salary_max": 65000,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": 100000,
+        "ote_max": 130000,
+        "commission_min": 35000,
+        "commission_max": 65000,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "ote_pattern + approximate_base_pattern; derive commission range=OTE range minus base",
+      "ambiguous": true,
+      "ambiguity_reason": "The word 'around' makes the base approximate, not exact."
+    },
+    {
+      "raw_text": "$48,000/yr + quarterly bonus up to $1,000",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "annual",
+        "base_salary_min": 48000,
+        "base_salary_max": 48000,
+        "bonus_min": null,
+        "bonus_max": 4000,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "annual_base_pattern + recurring_bonus_frequency_multiplier_rule",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    },
+    {
+      "raw_text": "Base compensation is $7k/mo, annual performance bonus $20k",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "monthly",
+        "base_salary_min": 7000,
+        "base_salary_max": 7000,
+        "bonus_min": 20000,
+        "bonus_max": 20000,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "monthly_base_pattern + annual_bonus_pattern; do not force interval conversion in parser output",
+      "ambiguous": true,
+      "ambiguity_reason": "Base and bonus are stated on different intervals."
+    },
+    {
+      "raw_text": "Contract pays USD 50 per hr, no benefits",
+      "expected_output": {
+        "compensation_currency": "USD",
+        "compensation_interval": "hourly",
+        "base_salary_min": 50,
+        "base_salary_max": 50,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": null,
+        "total_comp_max": null
+      },
+      "suggested_regex_or_rule": "currency_code_amount + hourly_interval_pattern",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    },
+    {
+      "raw_text": "€80k all-in comp (base + bonus)",
+      "expected_output": {
+        "compensation_currency": "EUR",
+        "compensation_interval": "annual",
+        "base_salary_min": null,
+        "base_salary_max": null,
+        "bonus_min": null,
+        "bonus_max": null,
+        "ote_min": null,
+        "ote_max": null,
+        "commission_min": null,
+        "commission_max": null,
+        "equity_text": null,
+        "total_comp_min": 80000,
+        "total_comp_max": 80000
+      },
+      "suggested_regex_or_rule": "all_in_total_comp_pattern",
+      "ambiguous": false,
+      "ambiguity_reason": ""
+    }
+  ],
+  "regex_library": [
+    {
+      "name": "currency_symbol_or_code",
+      "regex": "(?i)(?<currency>US\\$|C\\$|A\\$|S\\$|\\$|£|€|₹|¥|USD|CAD|AUD|SGD|GBP|EUR|INR|JPY|CNY)",
+      "description": "Captures common currency symbols and ISO-like codes for mapping to compensation_currency."
+    },
+    {
+      "name": "number_with_suffix",
+      "regex": "(?i)(?<number>\\d{1,3}(?:[,.]\\d{3})*(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)(?<suffix>k|m|lpa|l|lac|lakh|crore|cr)?",
+      "description": "Captures a numeric amount with optional k/m and India-specific suffixes; normalize suffixes after matching."
+    },
+    {
+      "name": "currency_amount",
+      "regex": "(?i)(?:(?<currency>US\\$|C\\$|A\\$|S\\$|\\$|£|€|₹|¥|USD|CAD|AUD|SGD|GBP|EUR|INR|JPY|CNY)\\s*)?(?<amount>\\d{1,3}(?:[,.]\\d{3})*(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)(?<suffix>k|m|lpa|l|lac|lakh|crore|cr)?",
+      "description": "Reusable amount extractor with optional leading currency and suffix."
+    },
+    {
+      "name": "currency_amount_range",
+      "regex": "(?i)(?<left_currency>US\\$|C\\$|A\\$|S\\$|\\$|£|€|₹|¥|USD|CAD|AUD|SGD|GBP|EUR|INR|JPY|CNY)?\\s*(?<min>\\d{1,3}(?:[,.]\\d{3})*(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)(?<min_suffix>k|m|lpa|l|lac|lakh|crore|cr)?\\s*(?:-|–|—|to|and)\\s*(?<right_currency>US\\$|C\\$|A\\$|S\\$|\\$|£|€|₹|¥|USD|CAD|AUD|SGD|GBP|EUR|INR|JPY|CNY)?\\s*(?<max>\\d{1,3}(?:[,.]\\d{3})*(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)(?<max_suffix>k|m|lpa|l|lac|lakh|crore|cr)?",
+      "description": "Captures amount ranges with optional currency on either side and suffix inheritance."
+    },
+    {
+      "name": "k_shorthand_range",
+      "regex": "(?i)\\b(?<min>\\d+(?:\\.\\d+)?)\\s*k\\s*(?:-|–|—|to)\\s*(?<max>\\d+(?:\\.\\d+)?)\\s*k\\b",
+      "description": "Captures ranges like 90k-110k and expands values by 1,000."
+    },
+    {
+      "name": "base_salary_pattern",
+      "regex": "(?i)(?:base(?:\\s+salary|\\s+pay|\\s+comp(?:ensation)?)?|salary|fixed)\\s*(?:is|:|range:|of)?\\s*(?<amount_text>[^;,()]+)",
+      "description": "Finds base/fixed salary snippets before applying amount or range extraction."
+    },
+    {
+      "name": "bonus_amount_pattern",
+      "regex": "(?i)(?:bonus|sign[-\\s]?on|variable|performance bonus|shift differential)\\s*(?:is|:|of|up to)?\\s*(?<amount_text>[^;,()]+)",
+      "description": "Finds quantified bonus/variable-comp snippets; pair with amount extraction and frequency rules."
+    },
+    {
+      "name": "percentage_bonus_pattern",
+      "regex": "(?i)(?<pct>\\d+(?:\\.\\d+)?)\\s*%\\s*(?:annual\\s+)?(?:bonus|variable|commission)",
+      "description": "Detects percent-based compensation that cannot be safely converted to currency without a base amount policy."
+    },
+    {
+      "name": "ote_pattern",
+      "regex": "(?i)(?:OTE|O\\.?T\\.?E\\.?|on[-\\s]?target earnings?|target earnings?)\\s*(?:is|:|of|range)?\\s*(?<amount_text>[^;,()]+)",
+      "description": "Finds on-target earnings snippets before applying amount/range extraction."
+    },
+    {
+      "name": "ote_split_pattern",
+      "regex": "(?i)\\b(?<base_pct>\\d{1,3})\\s*/\\s*(?<variable_pct>\\d{1,3})\\s*(?:split|mix)?\\b",
+      "description": "Captures OTE split such as 50/50; use percentages to derive base and variable/commission from OTE."
+    },
+    {
+      "name": "base_then_ote_pattern",
+      "regex": "(?i)(?<base_amount>[^;,()]+?)\\s*base\\s*(?:/|,|;|\\+)\\s*(?<ote_amount>[^;,()]+?)\\s*(?:OTE|on[-\\s]?target earnings?)",
+      "description": "Handles compact sales-pay formats such as '$120k base / $240k OTE'."
+    },
+    {
+      "name": "commission_amount_pattern",
+      "regex": "(?i)(?:commission|commissions)\\s*(?:is|:|of|up to)?\\s*(?<amount_text>[^;,()]+)",
+      "description": "Finds quantified commission snippets."
+    },
+    {
+      "name": "commission_only_pattern",
+      "regex": "(?i)\\b(?:commission only|100%\\s+commission|straight commission|no base)\\b",
+      "description": "Detects no-base commission roles; set base min/max to 0 when policy allows."
+    },
+    {
+      "name": "hourly_rate_pattern",
+      "regex": "(?i)(?<amount_text>(?:US\\$|C\\$|A\\$|S\\$|\\$|£|€|₹|¥|USD|CAD|AUD|SGD|GBP|EUR|INR|JPY|CNY)?\\s*\\d+(?:\\.\\d+)?(?:\\s*(?:-|–|—|to|and)\\s*(?:US\\$|C\\$|A\\$|S\\$|\\$|£|€|₹|¥|USD|CAD|AUD|SGD|GBP|EUR|INR|JPY|CNY)?\\s*\\d+(?:\\.\\d+)?)?)\\s*(?:/\\s*(?:hr|hour)|per\\s+hour|an\\s+hour|hourly|p/h)\\b",
+      "description": "Captures hourly single amounts or ranges and sets compensation_interval to hourly."
+    },
+    {
+      "name": "monthly_rate_pattern",
+      "regex": "(?i)(?<amount_text>[^;,()]+?)\\s*(?:/\\s*(?:mo|month)|per\\s+month|monthly|pcm)\\b",
+      "description": "Captures monthly amounts or ranges and sets compensation_interval to monthly."
+    },
+    {
+      "name": "annual_interval_pattern",
+      "regex": "(?i)\\b(?:annual(?:ly)?|per\\s+year|/\\s*yr|/\\s*year|p\\.?a\\.?|salary|base|OTE|on[-\\s]?target earnings)\\b",
+      "description": "Detects annual interval language."
+    },
+    {
+      "name": "up_to_amount_pattern",
+      "regex": "(?i)\\b(?:up to|maximum|max)\\s+(?<amount_text>[^;,()]+)",
+      "description": "Captures maximum-only compensation; set min null and max to extracted amount."
+    },
+    {
+      "name": "from_amount_pattern",
+      "regex": "(?i)\\b(?:from|starting at|starts at|minimum|min)\\s+(?<amount_text>[^;,()]+)",
+      "description": "Captures minimum-only compensation; set min to extracted amount and max null."
+    },
+    {
+      "name": "total_comp_pattern",
+      "regex": "(?i)(?:total compensation|total comp|all[-\\s]?in comp(?:ensation)?|package|annual compensation target)\\s*(?:is|:|of)?\\s*(?<amount_text>[^;,()]+)",
+      "description": "Captures all-in/package compensation before base/bonus parsing to avoid misclassification."
+    },
+    {
+      "name": "including_bonus_total_pattern",
+      "regex": "(?i)(?<amount_text>[^;,()]+?)\\s*(?:including|incl\\.?|inclusive of)\\s+(?:bonus|variable|commission)",
+      "description": "Treats an amount followed by including/incl. bonus as total_comp rather than base."
+    },
+    {
+      "name": "equity_text_pattern",
+      "regex": "(?i)\\b(?<equity_text>(?:plus\\s+)?(?:equity|stock options?|options?|RSUs?|restricted stock|shares|share options?|profit interest)(?:\\s*\\([^)]*\\))?)\\b",
+      "description": "Captures equity-related text verbatim when no deterministic monetary amount is available."
+    },
+    {
+      "name": "recurring_bonus_frequency_pattern",
+      "regex": "(?i)\\b(?<frequency>monthly|quarterly|semi[-\\s]?annual|annual|yearly)\\s+bonus\\s+(?:up to|of|:)?\\s*(?<amount_text>[^;,()]+)",
+      "description": "Captures recurring bonus amounts; multiply monthly by 12, quarterly by 4, semiannual by 2 when normalizing to annual bonus fields."
+    },
+    {
+      "name": "european_thousands_separator",
+      "regex": "(?<=\\d)\\.(?=\\d{3}(?:\\D|$))",
+      "description": "Normalization helper: remove dots used as thousands separators in European-formatted amounts before numeric conversion."
+    },
+    {
+      "name": "no_compensation_amount_rule",
+      "regex": "(?i)\\b(?:competitive salary|salary not disclosed|no salary disclosed|DOE|depends on experience)\\b",
+      "description": "Flags missing/non-numeric compensation text; leave numeric fields null unless another amount pattern matches."
+    }
+  ]
+}
